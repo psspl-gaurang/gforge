@@ -717,6 +717,50 @@ const RESERVED_RULE_IDS = new Set([
   "k8s-secret-data"
 ]);
 
+// Detection layer of every built-in rule, so a finding can say where it came
+// from (issue #132). Anything not listed here is a custom-pack rule: pack ids
+// cannot reuse a reserved one, so the fallback is unambiguous.
+export const LAYER_LABELS = {
+  provider: "provider pattern",
+  custom: "custom rule pack",
+  generic: "credential keyword",
+  entropy: "entropy heuristic",
+  "secret-file": "secret file name",
+  dotenv: "known local .env secret",
+  context: "document context"
+};
+
+const RULE_LAYERS = new Map([
+  ...PROVIDER_RULES.map((rule) => [rule.id, "provider"]),
+  [GENERIC_SECRET_RULE_ID, "generic"],
+  ["high-entropy-string", "entropy"],
+  ["secret-file", "secret-file"],
+  ["secret-file-env", "secret-file"],
+  ["hardcoded-dotenv-secret", "dotenv"],
+  ["twilio-auth-token", "context"],
+  ["gcp-service-account-key", "context"],
+  ["k8s-secret-data", "context"]
+]);
+
+export function layerOfRule(ruleId) {
+  return RULE_LAYERS.get(ruleId) ?? "custom";
+}
+
+const withLayer = (finding) => ({ ...finding, layer: layerOfRule(finding.ruleId) });
+
+// Terminal-safe text: drops ANSI/OSC escape sequences and every other control
+// character (including newlines), so a file name or custom-rule description
+// cannot repaint, hide or forge lines of the report.
+const ESC_CODE = String.fromCharCode(27);
+const ANSI_SEQUENCE_RE = new RegExp(
+  `${ESC_CODE}(?:\\[[0-?]*[ -/]*[@-~]|\\][^\\u0007${ESC_CODE}]*(?:\\u0007|${ESC_CODE}\\\\)|[@-Z\\\\-_])`,
+  "g"
+);
+const CONTROL_CHARS_RE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g;
+export function sanitizeForTerminal(value) {
+  return String(value ?? "").replace(ANSI_SEQUENCE_RE, "").replace(CONTROL_CHARS_RE, "");
+}
+
 export function customRulesPath(home = homedir()) {
   return join(home, ".gforge", "rules.json");
 }
@@ -869,6 +913,10 @@ export function collectK8sSecretDataLines(lines) {
 // Core text scanner.
 // ---------------------------------------------------------------------------
 export function scanText(filePath, content, options = {}) {
+  return collectTextFindings(filePath, content, options).map(withLayer);
+}
+
+function collectTextFindings(filePath, content, options = {}) {
   const findings = [];
   const name = basename(filePath).toLowerCase();
   // Translation catalogues, docs, build output and lockfiles: suppress the two
@@ -1309,7 +1357,7 @@ export function scanFileContent(file, content, options = {}) {
 
   const fileRule = matchFilenameRule(file);
   if (fileRule) {
-    findings.push({ file, line: 0, ruleId: fileRule.id, description: fileRule.description });
+    findings.push(withLayer({ file, line: 0, ruleId: fileRule.id, description: fileRule.description }));
   }
   if (content === null || content === undefined) return findings;
 
@@ -1317,12 +1365,12 @@ export function scanFileContent(file, content, options = {}) {
   for (const secret of dotenvSecrets) {
     const index = findWordBoundaryIndex(content, secret);
     if (index !== -1) {
-      findings.push({
+      findings.push(withLayer({
         file,
         line: content.slice(0, index).split(/\r?\n/).length,
         ruleId: "hardcoded-dotenv-secret",
         description: "a secret value from a .env file is hardcoded here"
-      });
+      }));
       break; // one is enough to block; do not enumerate values
     }
   }
@@ -1393,11 +1441,16 @@ export function formatReport({ findings, gitleaks }, options = {}) {
     byFile.get(f.file).push(f);
   }
 
+  const ruleIds = new Set();
   for (const [file, fileFindings] of byFile) {
-    lines.push(`  ${c.bold(file)}`);
+    lines.push(`  ${c.bold(sanitizeForTerminal(file))}`);
     for (const f of fileFindings) {
       const where = f.line > 0 ? `line ${f.line}` : "file";
-      lines.push(`    ${c.red("✗")} ${c.yellow(`[${f.ruleId}]`)} ${f.description} (${where})`);
+      const layer = LAYER_LABELS[f.layer ?? layerOfRule(f.ruleId)];
+      ruleIds.add(f.ruleId);
+      lines.push(
+        `    ${c.red("✗")} ${c.yellow(`[${sanitizeForTerminal(f.ruleId)}]`)} ${sanitizeForTerminal(f.description)} (${where}, ${layer})`
+      );
     }
   }
 
@@ -1406,11 +1459,15 @@ export function formatReport({ findings, gitleaks }, options = {}) {
   }
 
   lines.push("");
-  lines.push(c.dim("No secret values are printed above. To proceed you can:"));
-  lines.push(c.dim("  - remove the secret from the staged change, or"));
-  lines.push(c.dim("  - mark a false positive with an inline `gforge:allow` comment, or"));
-  lines.push(c.dim("  - add a path/pattern to a .gforgeignore file, or"));
-  lines.push(c.dim("  - bypass this one commit with: git commit --no-verify"));
+  lines.push(c.dim("No secret values are printed above. Next steps:"));
+  lines.push(c.dim("  1. Remove the secret from the staged change; read it from an env var or secret manager."));
+  lines.push(c.dim("  2. If it was ever pushed or shared, rotate it - rewriting history does not undo exposure."));
+  lines.push(c.dim("  3. A false positive? Add an inline `gforge:allow` comment or a narrow .gforgeignore entry."));
+  if (ruleIds.size > 0) {
+    const ids = [...ruleIds].map(sanitizeForTerminal).sort().join(" ");
+    lines.push(c.dim(`Details and rotation guidance (offline): gforge explain ${ids}`));
+  }
+  lines.push(c.dim("Last resort, skips every check for this commit: git commit --no-verify"));
   return `${lines.join("\n")}\n`;
 }
 

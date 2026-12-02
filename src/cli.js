@@ -15,6 +15,7 @@ import {
   readCachedUpdateNotice
 } from "./npm-update.js";
 import { formatHistoryReport, scanHistory } from "./history.js";
+import { formatExplanation } from "./remediation.js";
 import { describeDotenvSources } from "./scanner.js";
 import { runSettingsCommand } from "./settings.js";
 import { createVerificationReport, formatVerificationReport } from "./verify.js";
@@ -46,6 +47,12 @@ export async function runCli(args, streams, options = {}) {
 
   if (command === "history") {
     return runHistory(args, options, streams);
+  }
+
+  if (command === "explain") {
+    // Read-only and offline: static guidance chosen by rule id, never by file content.
+    streams.stdout.write(formatExplanation(args.slice(1)));
+    return { exitCode: 0 };
   }
 
   if (command === "verify") {
@@ -234,6 +241,7 @@ function helpText(stream) {
     header("Commands:"),
     row("install", "Upgrade to the latest version (if any) and install the hooks"),
     row("verify", "Verify the environment and installed hooks (read-only)"),
+    row("explain", "Explain findings and how to fix them (offline); gforge explain <rule-id>"),
     row("history", "Scan this repo's commit history for secrets; --all, --no-allowlist"),
     row("update", "Upgrade to the latest version (if any) and refresh the hooks"),
     row("uninstall", "Remove GForge-owned hooks and restore your Git config"),

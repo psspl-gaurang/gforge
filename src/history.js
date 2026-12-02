@@ -366,7 +366,8 @@ export function formatHistoryReport(result) {
     lines.push(
       "",
       "A secret that was ever pushed should be treated as compromised: rotate it first.",
-      "Rewriting history removes the copy, not the exposure."
+      "Rewriting history removes the copy, not the exposure.",
+      "Per-rule guidance and rotation links (offline): gforge explain <rule-id>"
     );
   }
 
