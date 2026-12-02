@@ -119,6 +119,7 @@ gforge <command> [--force]
 | `gforge install` | Upgrade to the latest version (if any) and install the global hooks. |
 | `gforge verify` | Read-only health check of the environment, the installed hooks, and (inside a repo) the `.env` files the cross-reference can see. |
 | `gforge history` | Scan the current repository's existing commit history for secrets committed before GForge was installed. Read-only. See [Scanning existing history](#scanning-existing-history). |
+| `gforge explain [rule-id...]` | Offline, read-only explanation of a finding and how to resolve it. See [Explaining findings](#explaining-findings). |
 | `gforge update` | Upgrade to the latest version (if any) and refresh the hooks. |
 | `gforge uninstall` | Remove GForge-owned hooks and restore your previous Git config. |
 | `gforge version` | Print the installed version. |
@@ -256,9 +257,38 @@ repository whose own allowlist you do not trust), file versions over 10 MB, and
 the history a shallow or partial clone does not hold locally. In a partial
 clone, GForge reports the missing versions rather than downloading them.
 
+## Explaining findings
+
+A blocked commit stays compact: each finding shows its rule ID, location and
+detection layer, never a snippet or matched value. For detail, ask explicitly
+(works offline, reads nothing from your repo):
+
+```bash
+gforge explain github-pat generic-secret-assignment   # ids are shown in the blocked-commit output
+gforge explain                                        # overview and all rule ids
+```
+
+For each rule it prints the layer, what the confidence means, a redacted
+rationale and, for provider rules, a curated rotation step and link. Links come
+from a fixed table keyed by rule ID and are never built from file content. It
+keeps four ideas apart:
+
+- **Potential match:** a heuristic flagged it; may be a placeholder.
+- **Known local-secret match:** equals a secret in your own `.env` files.
+- **Offline structural validation:** fits a vendor's format; no network call.
+- **Live verification:** asking the provider if it works. GForge does not do
+  this and never contacts a provider.
+
+Removing a secret from staged code is separate from rotating it. If the value
+was ever committed, pushed or shared, rotate it; rewriting history removes a
+copy, not the exposure. GForge explains; it does not rewrite code or rotate
+credentials.
+
 ## Managing false positives
 
-Maximum coverage occasionally flags something safe. Three escape hatches:
+Maximum coverage occasionally flags something safe. Fix the cause first (use a
+secret reference, rotate if exposed). For a real false positive, use the
+narrowest option:
 
 - **Inline:** add a `gforge:allow` (or `gitleaks:allow`) comment on the line.
 - **Per-repo:** add a path or pattern to a `.gforgeignore` file at the repo root
@@ -270,7 +300,8 @@ Maximum coverage occasionally flags something safe. Three escape hatches:
   ^docs/sample-config\.md$
   ```
 
-- **One-off:** bypass a single commit with `git commit --no-verify`.
+- **Last resort:** `git commit --no-verify` skips every check for one commit. It
+  is not a remediation.
 
 Each non-comment line is treated as a regular expression, falling back to a
 plain substring match when it is not valid regex syntax.

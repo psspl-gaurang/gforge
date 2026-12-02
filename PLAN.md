@@ -52,3 +52,4 @@ installed as `~/.gforge/hooks/gforge-scan.mjs`):
 4. Expand hook coverage after the first safe baseline. Done (v0.2 engine above).
 5. Prepare release validation. Done (published to npm as `gforge`).
 6. Consider: configurable rule packs, per-org shared allowlists, secret history scan.
+7. Explain findings and give provider-specific remediation offline (`gforge explain`). Done (#132).
