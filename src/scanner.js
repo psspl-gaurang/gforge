@@ -145,6 +145,22 @@ export const PROVIDER_RULES = [
   { id: "sentry-auth-token", description: "Sentry auth token", regex: /\bsntry[us]_[A-Za-z0-9_.-]{32,}/ },
   { id: "flyio-token", description: "Fly.io API token", regex: /\bfm[12][a-z]?_[A-Za-z0-9+/=_-]{40,}/ },
   { id: "terraform-cloud-token", description: "Terraform Cloud/Enterprise token", regex: /\b[A-Za-z0-9]{14}\.atlasv1\.[A-Za-z0-9_-]{60,}/ },
+  // Coverage batch from issue #133 (see DETECTORS.md for variants, limits and
+  // fixtures). Prefix-anchored and exact-length, like the rules above; a value
+  // that is one repeated character (xxxx…) is a placeholder and is skipped.
+  // Hugging Face: `hf_` is the current user/org token, `api_org_` the legacy one.
+  { id: "huggingface-token", description: "Hugging Face access token", regex: /\b(?:hf|api_org)_(?!([A-Za-z])\1{33}\b)[A-Za-z]{34}\b/ },
+  { id: "groq-api-key", description: "Groq API key", regex: /\bgsk_(?!([A-Za-z0-9])\1{51}\b)[A-Za-z0-9]{52}\b/ },
+  { id: "perplexity-api-key", description: "Perplexity API key", regex: /\bpplx-(?!([A-Za-z0-9])\1{47}\b)[A-Za-z0-9]{48}\b/ },
+  // Datadog keys are bare hex (32 for an API key, 40 for an application key), so
+  // shape alone would flag every MD5/SHA-1. Only the paired-field form counts:
+  // the Datadog variable name AND a hex value of the matching length. A value
+  // that is one repeated character is a placeholder, not a key.
+  {
+    id: "datadog-key",
+    description: "Datadog API/application key",
+    regex: /(?<![A-Za-z0-9])(?:DD|DATADOG)_(?:API|APP|APPLICATION)_KEY["']?\]?\s*[:=]\s*["']?(?!([0-9a-f])\1{31})(?:[0-9a-f]{40}|[0-9a-f]{32})(?![0-9a-z])/i
+  },
   { id: "jwt", description: "JSON Web Token", regex: /\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/ },
   { id: "basic-auth-url", description: "Credentials embedded in URL", regex: /\b[a-z][a-z0-9+.-]*:\/\/[^/\s:@]+:[^/\s:@]{3,}@/i }
 ];

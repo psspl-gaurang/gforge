@@ -37,6 +37,7 @@ The pre-commit hook delegates to a self-contained Node scanner (`src/scanner.js`
 installed as `~/.gforge/hooks/gforge-scan.mjs`):
 
 - Provider rules (AWS, GitHub, Google, Slack, Stripe, npm, private keys, JWTs, …).
+  `DETECTORS.md` is the inventory and coverage-maintenance process.
 - Generic credential keyword=value detection (catches `DB_PASS=…`).
 - Shannon-entropy detection for unnamed secrets (skips SHAs/UUIDs/lockfiles).
 - Secret-file rules (`.env`, `id_rsa`, `*.p12`, keystores, …; templates allowed).
