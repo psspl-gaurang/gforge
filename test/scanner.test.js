@@ -1363,22 +1363,65 @@ test("issue #50: the heuristic needs at least 4 bytes, and samples only the firs
   assert.equal(decodeBlob(null), "");
 });
 
-// Two defects this coverage turned up, recorded as `todo` rather than asserted
-// the other way: each test states the CORRECT behaviour, runs, and is reported
-// as TODO without failing the suite until the code is fixed. Both are being
-// reported separately - this change adds tests only.
-test(
-  "issue #50: an odd-length file starting with FE FF does not crash the scan",
-  { todo: "swap16() throws on an odd byte count, so the hook fails closed and blocks the commit" },
-  () => {
-    // Any file that merely begins with the bytes FE FF and has an odd length -
-    // truncated UTF-16BE, or a binary file that happens to start that way. The
-    // UTF-16LE branch silently drops a dangling byte; this one throws, and the
-    // engine then blocks the commit with "secret scan could not complete".
-    assert.doesNotThrow(() => decodeBlob(Buffer.from([0xfe, 0xff, 0x00, 0x41, 0x00])));
-    assert.equal(decodeBlob(Buffer.from([0xfe, 0xff, 0x00, 0x41, 0x00])), "A");
-  }
-);
+// Two defects this coverage turned up. The first (issue #138) is fixed; the
+// second is still recorded as `todo`: it states the CORRECT behaviour, runs,
+// and is reported as TODO without failing the suite until the code is fixed.
+test("issue #50: an odd-length file starting with FE FF does not crash the scan", () => {
+  // Any file that merely begins with the bytes FE FF and has an odd length -
+  // truncated UTF-16BE, or a binary file that happens to start that way. A
+  // dangling byte is dropped, as the UTF-16LE branch does, and every complete
+  // code unit is still decoded and scanned (issue #138).
+  assert.doesNotThrow(() => decodeBlob(Buffer.from([0xfe, 0xff, 0x00, 0x41, 0x00])));
+  assert.equal(decodeBlob(Buffer.from([0xfe, 0xff, 0x00, 0x41, 0x00])), "A");
+});
+
+test("issue #138: UTF-16BE handles empty, BOM-only, odd and even lengths without throwing", () => {
+  const bom = Buffer.from([0xfe, 0xff]);
+  assert.equal(decodeBlob(Buffer.alloc(0)), "");
+  assert.equal(decodeBlob(bom), "", "BOM only");
+  // The exact repro from the issue: BOM plus one dangling byte.
+  assert.equal(decodeBlob(Buffer.from([0xfe, 0xff, 0x41])), "");
+  // Even length: unchanged.
+  assert.equal(decodeBlob(Buffer.from([0xfe, 0xff, 0x00, 0x41])), "A");
+  // The input buffer is not mutated.
+  const input = Buffer.from([0xfe, 0xff, 0x00, 0x41, 0x00]);
+  decodeBlob(input);
+  assert.deepEqual([...input], [0xfe, 0xff, 0x00, 0x41, 0x00]);
+});
+
+test("issue #138: a secret in odd-length UTF-16BE is still detected, like UTF-16LE", () => {
+  const bom = Buffer.from([0xfe, 0xff]);
+  const dangling = Buffer.from([0x00]);
+  const be = Buffer.concat([bom, utf16be(DECODE_SECRET_LINE), dangling]);
+  assert.equal(be.length % 2, 1, "precondition: odd length");
+  assert.equal(decodeBlob(be), DECODE_SECRET_LINE);
+  assert.ok(detectsGenericSecret(be));
+
+  const le = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(DECODE_SECRET_LINE, "utf16le"), dangling]);
+  assert.equal(decodeBlob(le), DECODE_SECRET_LINE, "LE drops the dangling byte too");
+  assert.ok(detectsGenericSecret(le));
+});
+
+test("issue #138: malformed UTF-16BE (lone surrogates) decodes without throwing and keeps the rest", () => {
+  // D8 00 is a high surrogate with no low surrogate after it.
+  const lone = Buffer.from([0xfe, 0xff, 0xd8, 0x00, 0x00, 0x41]);
+  assert.doesNotThrow(() => decodeBlob(lone));
+  assert.equal(decodeBlob(lone), "\ud800A");
+  assert.doesNotThrow(() => decodeBlob(Buffer.concat([lone, Buffer.from([0xd8])])));
+  assert.equal(decodeBlob(Buffer.concat([lone, Buffer.from([0xd8])])), "\ud800A");
+});
+
+test("issue #138: an odd-length UTF-16BE .env still loads its secrets and is scanned when staged", () => {
+  const line = "API_TOKEN=s3cr3tToken-StillHere-123\n";
+  const content = Buffer.concat([Buffer.from([0xfe, 0xff]), utf16be(line), Buffer.from([0x00])]);
+  const root = makeTree({ ".env": content });
+  assert.deepEqual(loadDotenvSecrets(root), ["s3cr3tToken-StillHere-123"]);
+
+  const staged = scanStaged({
+    ...opts, allowlist: [], dotenvSecrets: [], files: ["config.txt"], read: () => decodeBlob(content)
+  });
+  assert.ok(staged.findings.some((f) => f.ruleId === "generic-secret-assignment"));
+});
 
 test(
   "issue #50: an ASCII secret after a NUL-padded binary header is still found",

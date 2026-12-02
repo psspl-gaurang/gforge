@@ -1027,7 +1027,11 @@ export function decodeBlob(buf) {
   if (!buf || buf.length === 0) return "";
   if (buf.length >= 2 && buf[0] === 0xff && buf[1] === 0xfe) return buf.toString("utf16le", 2);
   if (buf.length >= 2 && buf[0] === 0xfe && buf[1] === 0xff) {
-    const swapped = Buffer.from(buf.subarray(2));
+    // swap16() throws on an odd byte count. Like the UTF-16LE branch, drop a
+    // dangling trailing byte (a truncated code unit); the complete units are
+    // still decoded and scanned.
+    const units = buf.subarray(2, 2 + ((buf.length - 2) & ~1));
+    const swapped = Buffer.from(units);
     swapped.swap16();
     return swapped.toString("utf16le");
   }

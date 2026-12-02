@@ -223,6 +223,21 @@ test("issue #88: paths are parsed exactly, whatever bytes they contain", async (
   assert.ok(files.has("after.txt"), "and the file after it is not lost");
 });
 
+test("issue #138: an odd-length UTF-16BE blob is scanned, not fatal to the history scan", async () => {
+  const r = await makeRepo();
+  const be = Buffer.from(`${LEAK_OLD}\n`, "utf16le");
+  be.swap16();
+  // BOM + UTF-16BE text + one dangling byte: an odd length that used to make swap16() throw.
+  await r.write("odd.txt", Buffer.concat([Buffer.from([0xfe, 0xff]), be, Buffer.from([0x00])]));
+  await r.write("bom-only.txt", Buffer.from([0xfe, 0xff]));
+  await r.write("one-byte.txt", Buffer.from([0xfe, 0xff, 0x41]));
+  r.commit("odd utf-16be");
+
+  const result = r.scan();
+  assert.equal(result.ok, true);
+  assert.deepEqual(ids(result), ["odd.txt:1 generic-secret-assignment"]);
+});
+
 test("issue #88: a symlink's target is scanned, as the commit hook scans it", async () => {
   const r = await makeRepo();
   await symlink(LEAK_OLD, join(r.repo, "link"));
