@@ -32,10 +32,11 @@ so the standard is enforced by default, not by discipline.
   - **`.env` cross-reference** — blocks any staged file that hardcodes a real value
     from your git-ignored `.env` files (the classic "pasted a token out of `.env`"),
     including per-package `.env` files in a monorepo, not just the repo root.
-  - **Provider rules** — 25+ credential shapes: AWS, Azure (Storage keys and
+  - **Provider rules** — 45+ credential shapes: AWS, Azure (Storage keys and
     Entra ID client secrets), GitHub/GitLab, Google, Slack, Stripe, Twilio,
-    Vonage, SendGrid, npm, PyPI, OpenAI/Anthropic, PEM private keys, JWTs,
-    database URLs, and more.
+    Vonage, SendGrid, npm, PyPI, OpenAI/Anthropic, Hugging Face, Groq,
+    Perplexity, Datadog, PEM private keys, JWTs, database URLs, and more. See
+    [DETECTORS.md](DETECTORS.md) for each rule's variants, limits and measured coverage.
   - **Generic secrets** — any credential keyword assigned to a hardcoded value
     (`DB_PASSWORD=…`, `password: "…"`, `api_key = "…"`).
   - **Entropy** — high-entropy strings that carry no recognizable name.
@@ -144,9 +145,10 @@ value**. Detection runs several layers in order:
    providers: AWS, GCP (API keys, OAuth secrets and service-account key files),
    Azure, GitHub, GitLab, Slack, Stripe, Twilio, SendGrid, OpenAI, Anthropic,
    HashiCorp Vault, Atlassian, Databricks, Grafana, Linear, Supabase, New Relic,
-   Sentry, Fly.io, Terraform Cloud, Postman, private keys, JWTs, and Kubernetes
-   `Secret` manifests. Every rule anchors on a literal vendor prefix or document
-   shape, so providers whose credentials are a bare hex or base64 run with no
+   Sentry, Fly.io, Terraform Cloud, Postman, Hugging Face, Groq, Perplexity,
+   Datadog, private keys, JWTs, and Kubernetes `Secret` manifests. Every rule
+   anchors on a literal vendor prefix, a paired variable name (Datadog's
+   `DD_API_KEY=`) or a document shape, so providers whose credentials are a bare hex or base64 run with no
    prefix are deliberately left to layers 3 and 4 rather than matched on length
    alone. Add your own formats with [custom rules](#custom-rule-packs).
 3. **Generic secrets** — credential keywords assigned to a hardcoded value; smart
