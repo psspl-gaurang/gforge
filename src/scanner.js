@@ -1747,12 +1747,37 @@ export function resolveAutoUpdateSettings({ fileContent = null, env = {} } = {})
   } catch {
     parsed = null; // unreadable settings fall back to the defaults
   }
-  const autoUpdate = parsed && typeof parsed.autoUpdate === "object" ? parsed.autoUpdate : {};
+  // Fallback policy (issue #137): any stored shape that is not usable - a
+  // non-object file, or an autoUpdate that is null, a primitive or an array -
+  // is treated as absent, so both tiers keep their defaults (on). Within a
+  // valid object only a literal `false` opts out; a non-boolean member such as
+  // "false" or 0 falls back to the default. `invalid: true` is added only in
+  // those cases so `gforge settings` can say so; it never throws.
+  if (!isPlainObject(parsed)) {
+    const invalid = parsed !== null;
+    return { minor: true, major: true, source: "default", ...(invalid ? { invalid } : {}) };
+  }
+
+  const hasAutoUpdate = parsed.autoUpdate !== undefined;
+  if (hasAutoUpdate && !isPlainObject(parsed.autoUpdate)) {
+    return { minor: true, major: true, source: "default", invalid: true };
+  }
+
+  const autoUpdate = hasAutoUpdate ? parsed.autoUpdate : {};
+  const memberInvalid = ["minor", "major"].some(
+    (key) => autoUpdate[key] !== undefined && typeof autoUpdate[key] !== "boolean"
+  );
   return {
     minor: autoUpdate.minor !== false,
     major: autoUpdate.major !== false,
-    source: parsed ? "settings" : "default"
+    source: "settings",
+    ...(memberInvalid ? { invalid: true } : {})
   };
+}
+
+// True only for a non-null, non-array object: the one shape settings accept.
+export function isPlainObject(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
 // How long a published version has been public, clamped at zero so a machine

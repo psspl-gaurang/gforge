@@ -1,7 +1,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 
-import { resolveAutoUpdateSettings, settingsPath } from "./scanner.js";
+import { isPlainObject, resolveAutoUpdateSettings, settingsPath } from "./scanner.js";
 
 // Persisted user preferences, deliberately separate from state.json: the
 // installer rewrites that file on every update, so a preference stored there
@@ -21,14 +21,17 @@ export function mergeAutoUpdateSettings(fileContent, change) {
   let existing = {};
   try {
     const parsed = fileContent ? JSON.parse(fileContent) : null;
-    if (parsed && typeof parsed === "object") existing = parsed;
+    if (isPlainObject(parsed)) existing = parsed;
   } catch {
     existing = {};
   }
 
+  // An autoUpdate that is null, a primitive or an array is dropped rather than
+  // spread, so the write repairs it instead of persisting junk keys.
+  const current = isPlainObject(existing.autoUpdate) ? existing.autoUpdate : {};
   return {
     ...existing,
-    autoUpdate: { ...(existing.autoUpdate ?? {}), ...change }
+    autoUpdate: { ...current, ...change }
   };
 }
 
@@ -54,6 +57,15 @@ export function formatAutoUpdateSettings(resolved, path) {
     "",
     `  source: ${resolved.source}${resolved.source === "settings" ? ` (${path})` : ""}`
   ];
+
+  if (resolved.invalid && resolved.source !== "env") {
+    lines.push(
+      "",
+      "  Warning: the stored autoUpdate setting is invalid; defaults apply to anything",
+      "  unreadable (only a literal false opts out). Run `gforge settings --autoupdate`",
+      "  or `gforge settings --no-autoupdate` to rewrite it."
+    );
+  }
 
   if (resolved.source === "env") {
     lines.push(

@@ -301,6 +301,63 @@ test("issue #29: the settings report names the tier rules so they are discoverab
   assert.match(output, /security and critical fixes ship here/);
 });
 
+test("issue #137: an invalid autoUpdate shape never throws and falls back to the defaults", () => {
+  for (const autoUpdate of [null, 5, "x", true, []]) {
+    const resolved = resolveAutoUpdateSettings({ fileContent: JSON.stringify({ autoUpdate }) });
+    assert.deepEqual(resolved, { minor: true, major: true, source: "default", invalid: true }, JSON.stringify(autoUpdate));
+  }
+
+  for (const fileContent of ["5", '"x"', "[]", "true"]) {
+    const resolved = resolveAutoUpdateSettings({ fileContent });
+    assert.equal(resolved.minor, true, fileContent);
+    assert.equal(resolved.major, true, fileContent);
+    assert.equal(resolved.source, "default", fileContent);
+  }
+  assert.equal(resolveAutoUpdateSettings({ fileContent: "null" }).minor, true);
+});
+
+test("issue #137: only a literal false opts out, and valid opt-outs are kept", () => {
+  const invalidMember = resolveAutoUpdateSettings({ fileContent: JSON.stringify({ autoUpdate: { minor: "false", major: null } }) });
+  assert.equal(invalidMember.minor, true);
+  assert.equal(invalidMember.major, true);
+  assert.equal(invalidMember.invalid, true);
+
+  const minorOff = resolveAutoUpdateSettings({ fileContent: JSON.stringify({ autoUpdate: { minor: false } }) });
+  assert.deepEqual(minorOff, { minor: false, major: true, source: "settings" });
+
+  const mixed = resolveAutoUpdateSettings({ fileContent: JSON.stringify({ autoUpdate: { minor: false, major: 0 } }) });
+  assert.equal(mixed.minor, false);
+  assert.equal(mixed.major, true);
+});
+
+test("issue #137: merging repairs an invalid autoUpdate and keeps other keys", () => {
+  for (const autoUpdate of [null, "abc", [1, 2], 7]) {
+    const merged = mergeAutoUpdateSettings(JSON.stringify({ keep: 1, autoUpdate }), { minor: false });
+    assert.deepEqual(merged, { keep: 1, autoUpdate: { minor: false } }, JSON.stringify(autoUpdate));
+  }
+  assert.deepEqual(mergeAutoUpdateSettings("[1,2]", { major: false }), { autoUpdate: { major: false } });
+});
+
+test("issue #137: gforge settings reports and repairs a null autoUpdate without failing", async () => {
+  const home = await tempHome();
+  await writeAutoUpdateSettings({ minor: true, major: true }, home);
+  await writeFile(settingsPath(home), '{"autoUpdate":null}\n');
+
+  const inspect = createStreams();
+  const result = await runSettingsCommand(["settings"], inspect, { home, env: {} });
+  assert.equal(result.exitCode, 0);
+  assert.equal(inspect.err(), "");
+  assert.match(inspect.out(), /auto-update \(minor\)\s+on/);
+  assert.match(inspect.out(), /Warning: the stored autoUpdate setting is invalid/);
+
+  const repair = createStreams();
+  assert.equal((await runSettingsCommand(["settings", "--no-autoupdate"], repair, { home, env: {} })).exitCode, 0);
+  assert.equal(repair.err(), "");
+  assert.doesNotMatch(repair.out(), /Warning: the stored autoUpdate/);
+  const onDisk = JSON.parse(await readFile(settingsPath(home), "utf8"));
+  assert.deepEqual(onDisk.autoUpdate, { minor: false, major: false });
+});
+
 function createStreams() {
   let out = "";
   let err = "";
