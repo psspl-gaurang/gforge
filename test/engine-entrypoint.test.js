@@ -215,6 +215,33 @@ test("issue #49: the engine blocks a staged secret without printing it", { skip:
   assert.equal(run.stderr.includes(leakedValue), false, "the report must never contain the value");
 });
 
+test("issue #138: an odd-length UTF-16BE file is scanned by the engine, not a scan failure", { skip: posixOnly }, async (t) => {
+  const m = await machine(t);
+  await writeFreshCache(m, { latest: VERSION, versions: [VERSION], distTags: { latest: VERSION } });
+  const be = Buffer.from("DB_PASS=psspl@443e-not-a-real-password\n", "utf16le");
+  be.swap16();
+  // BOM + UTF-16BE text + a dangling byte.
+  await m.stage("config.txt", Buffer.concat([Buffer.from([0xfe, 0xff]), be, Buffer.from([0x00])]));
+  await m.stage("bom-only.txt", Buffer.from([0xfe, 0xff]));
+  await m.stage("one-byte.txt", Buffer.from([0xfe, 0xff, 0x41]));
+
+  const run = await runEngine(m, ["pre-commit"]);
+  assert.equal(run.status, 1);
+  assert.doesNotMatch(run.stderr, /could not complete/);
+  assert.match(run.stderr, /COMMIT BLOCKED/);
+  assert.match(run.stderr, /config\.txt/);
+  assert.match(run.stderr, /generic-secret-assignment/);
+  assert.equal(run.stderr.includes("psspl@443e"), false, "the report must never contain the value");
+
+  // The same odd-length shape without a secret passes rather than failing the scan.
+  const clean = await machine(t);
+  await writeFreshCache(clean, { latest: VERSION, versions: [VERSION], distTags: { latest: VERSION } });
+  await clean.stage("note.txt", Buffer.from([0xfe, 0xff, 0x00, 0x68, 0x00, 0x69, 0x00]));
+  const ok = await runEngine(clean, ["pre-commit"]);
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.doesNotMatch(ok.stderr, /could not complete/);
+});
+
 // ---------------------------------------------------------------------------
 // What the commit path says about updates. Only reachable from a baked engine.
 // ---------------------------------------------------------------------------
