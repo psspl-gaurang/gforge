@@ -566,6 +566,29 @@ test("issue #68: a route prefix still does not launder a real secret", () => {
   );
 });
 
+test("issue #144: Fetch API credentials modes are not flagged as secrets", () => {
+  for (const mode of ["include", "same-origin", "omit"]) {
+    assert.equal(ruleIds("api.js", `fetch('/api', { credentials: '${mode}' })`).length, 0, `single-quoted ${mode}`);
+    assert.equal(ruleIds("api.js", `fetch('/api', { credentials: "${mode}" })`).length, 0, `double-quoted ${mode}`);
+    assert.equal(ruleIds("api.js", `fetch('/api', { credentials: \`${mode}\` })`).length, 0, `backtick ${mode}`);
+    assert.equal(ruleIds("api.json", `"credentials": "${mode}"`).length, 0, `json ${mode}`);
+    assert.equal(ruleIds("config.yml", `credentials: ${mode}`).length, 0, `yaml ${mode}`);
+    assert.equal(ruleIds("api.js", `opts.credentials = '${mode}';`).length, 0, `property ${mode}`);
+    assert.equal(ruleIds("api.js", `// fetch('/api', { credentials: '${mode}' })`).length, 0, `comment ${mode}`);
+  }
+  assert.equal(ruleIds("api.js", "CREDENTIALS = 'include'").length, 0);
+  assert.equal(ruleIds("api.js", 'Credentials: "same-origin"').length, 0);
+  assert.equal(ruleIds("api.js", "/** @example fetch(url, { credentials: 'omit' }) */").length, 0);
+});
+
+test("issue #144: non-mode credentials values and other keywords using mode words are still flagged", () => {
+  assert.ok(ruleIds("api.js", "fetch('/api', { credentials: 'include123' })").includes(GENERIC_SECRET_RULE_ID));
+  assert.ok(ruleIds("auth.js", "const password = 'include';").includes(GENERIC_SECRET_RULE_ID));
+  assert.ok(ruleIds("auth.js", 'const secret = "omit";').includes(GENERIC_SECRET_RULE_ID));
+  assert.ok(ruleIds("auth.js", "const token = 'same-origin';").includes(GENERIC_SECRET_RULE_ID));
+  assert.ok(ruleIds("db.js", "const db_credentials = 'include';").includes(GENERIC_SECRET_RULE_ID));
+});
+
 // The classic catastrophic-backtracking shape - "(a+)+$" - assembled instead of
 // written as a literal. Spelled out, it trips CodeQL's own ReDoS query where it
 // reaches parseAllowlist: correctly, because CodeQL cannot see that

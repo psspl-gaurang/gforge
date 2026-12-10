@@ -370,6 +370,19 @@ function echoesItsKey(value, keyContext) {
   return looksLikeSelfDescriptiveLabel(value);
 }
 
+// The Fetch API `credentials` option takes one of three fixed mode names
+// ("include", "same-origin", "omit") to control cookie handling — enum values,
+// not secrets. Only exempt when the key itself is `credentials` (optionally
+// property-qualified, e.g. `opts.credentials`) and the value matches one of
+// the three modes exactly (issue #144).
+const FETCH_CREDENTIALS_MODE_RE = /^(?:include|same-origin|omit)$/;
+function isFetchCredentialsMode(value, keyContext) {
+  if (!keyContext || !FETCH_CREDENTIALS_MODE_RE.test(value)) return false;
+  const key = keyContext.match(KEY_IDENTIFIER_RE);
+  if (!key) return false;
+  return key[1].split(".").pop().toLowerCase() === "credentials";
+}
+
 // Decide whether the value assigned to a credential keyword is a hardcoded
 // literal (flag) rather than a reference/placeholder (ignore).
 export function looksLikeHardcodedSecret(rawValue, options = {}) {
@@ -423,6 +436,7 @@ export function looksLikeHardcodedSecret(rawValue, options = {}) {
   // Env-name-like placeholders (DB_PASSWORD) and common dummy values.
   if (/^[A-Z][A-Z0-9_]{2,}$/.test(value)) return false;
   if (VALUE_PLACEHOLDER_RE.test(value)) return false;
+  if (isFetchCredentialsMode(value, options.keyContext)) return false;
   if (echoesItsKey(value, options.keyContext)) return false;
   if (/^<.*>$/.test(value) || value === "...") return false;
 
