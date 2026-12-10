@@ -118,6 +118,26 @@ test("in config/env/yaml files, an unquoted bare word is a literal and is flagge
   assert.ok(ruleIds("db.properties", "db.password=hunter2secret").includes("generic-secret-assignment"));
 });
 
+test("issue #145: TypeScript generics and index expressions are not flagged in code files", () => {
+  const tsLines = [
+    "export interface AuthState<TUser extends AuthUser = AuthUser> {",
+    "export const AuthContext = createContext<AuthContextValue | null>(null);",
+    "export type AuthEnv = Pick<",
+    "return { user: parseAuthUser(payload['user']), accessToken: payload['accessToken'] };"
+  ];
+  for (const ext of ["ts", "tsx"]) {
+    for (const line of tsLines) {
+      assert.equal(ruleIds(`auth.${ext}`, line).length, 0, `${ext}: ${line}`);
+    }
+  }
+  // Unquoted values with generic/index punctuation are still flagged in non-code files.
+  assert.ok(ruleIds(".env", "password = hunter2<x>").includes("generic-secret-assignment"));
+  assert.ok(ruleIds("app.yml", "password = hunter2<x>").includes("generic-secret-assignment"));
+  // Quoted literals are still flagged in code files.
+  assert.ok(ruleIds("auth.ts", 'const cfg = { password: "hunter2Real9xyz" };').includes("generic-secret-assignment"));
+  assert.ok(ruleIds("auth.tsx", 'const cfg = { password: "hunter2Real9xyz" };').includes("generic-secret-assignment"));
+});
+
 test("detects provider tokens and private keys", () => {
   assert.ok(ruleIds("a", `ghp_${"a".repeat(36)}`).includes("github-pat"));
   assert.ok(ruleIds("a", "AKIAIOSFODNN7EXAMPLE").includes("aws-access-key-id"));

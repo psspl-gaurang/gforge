@@ -411,9 +411,11 @@ export function looksLikeHardcodedSecret(rawValue, options = {}) {
     if (/[.(]/.test(value)) return false;
     if (VALUE_REFERENCE_ROOT_RE.test(value)) return false;
     // In source code, an unquoted bare identifier (user.password = hashedPassword)
-    // is a variable reference, not a literal. In config/env/YAML files an unquoted
-    // bare word IS the literal value, so only exempt this for code files.
-    if (options.codeFile && /^[A-Za-z_$][\w$]*$/.test(value)) return false;
+    // or an identifier starting a generic/index expression (createContext<T>,
+    // AuthUser>, payload['accessToken']) is a reference/expression, not a literal.
+    // In config/env/YAML files an unquoted bare word IS the literal value, so only
+    // exempt this for code files.
+    if (options.codeFile && /^[A-Za-z_$][\w$]*(?:$|[<>\[])/.test(value)) return false;
   }
   // A translated label, not a credential. Narrow on purpose: the value must be
   // PURE non-Latin text (no ASCII letters or digits) and must sit in a data file,
