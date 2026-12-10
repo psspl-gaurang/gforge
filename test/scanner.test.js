@@ -234,6 +234,40 @@ test("detects credentials embedded in a URL", () => {
   assert.ok(ruleIds("a", "postgres://user:supersecret@db:5432/app").includes("basic-auth-url"));
 });
 
+test("issue #146: does not flag placeholder or interpolated passwords in connection URLs", () => {
+  for (const password of [
+    "YOUR_PASSWORD",
+    "changeme",
+    "<password>",
+    "${DB_PASSWORD}",
+    "{{password}}",
+    "$DB_PASSWORD"
+  ]) {
+    const line = `DATABASE_URL="postgresql://postgres:${password}@localhost:5432/db"`;
+    assert.equal(ruleIds(".env.example", line).includes("basic-auth-url"), false, `must not flag: ${password}`);
+    assert.equal(ruleIds("config.ts", line).includes("basic-auth-url"), false, `must not flag in code: ${password}`);
+  }
+});
+
+test("issue #146: still flags realistic passwords in connection URLs", () => {
+  const realUrl = "postgresql://admin:S3cr3tReal9xyz@db.example.com/app";
+  assert.ok(ruleIds(".env.example", `DATABASE_URL="${realUrl}"`).includes("basic-auth-url"));
+  assert.ok(ruleIds("src/db.ts", `const url = "${realUrl}";`).includes("basic-auth-url"));
+
+  // A placeholder URL earlier on the same line does not hide a real one after it.
+  const multi = `PRIMARY="postgresql://postgres:YOUR_PASSWORD@localhost:5432/db" BACKUP="${realUrl}"`;
+  const findings = scanText("config.env", multi, opts).filter((f) => f.ruleId === "basic-auth-url");
+  assert.equal(findings.length, 1);
+
+  // Moving basic-auth-url out of PROVIDER_RULES must not let custom packs shadow it.
+  const { rules, errors } = parseCustomRules(
+    JSON.stringify({ rules: [{ id: "basic-auth-url", description: "impostor", regex: "never-matches" }] })
+  );
+  assert.deepEqual(rules, []);
+  assert.equal(errors.length, 1);
+  assert.match(errors[0], /already used by a built-in rule/);
+});
+
 test("detects unnamed high-entropy strings", () => {
   assert.ok(ruleIds("a", 'x = "Zx9Kq2mVbN7pLwR4tYaSdFgHjKlPoIuY"').includes("high-entropy-string"));
 });
