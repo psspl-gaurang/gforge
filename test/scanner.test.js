@@ -1425,6 +1425,19 @@ test("issue #44: a genuine read failure (buffer overflow, spawn failure) is not 
   assert.equal(isExpectedGitReadFailure(new Error("boom")), false);
 });
 
+test("issue #148: underscore-wrapped SCREAMING_SNAKE_CASE placeholders are ignored", () => {
+  assert.equal(ruleIds("config.js", 'token = "__TRACKED_VAR__"').length, 0);
+  assert.equal(ruleIds("config.json", '"Authorization": "Bearer __TRACKED_VAR__"').length, 0);
+  assert.equal(ruleIds("config.txt", "Authorization: Bearer __TRACKED_VAR__").length, 0);
+  assert.equal(ruleIds("config.js", 'token = "_REPLACE_ME_"').length, 0);
+  assert.equal(ruleIds("config.txt", "Authorization: Bearer __CMDSUB_OUTPUT__").length, 0);
+
+  // Mixed case or digits inside underscores are still treated as real secrets.
+  assert.ok(ruleIds("config.js", 'token = "__aB3xK9mQ2p__"').includes(GENERIC_SECRET_RULE_ID));
+  assert.ok(ruleIds("config.txt", "Authorization: Bearer __aB3xK9mQ2p__").includes(GENERIC_SECRET_RULE_ID));
+  assert.ok(ruleIds("config.js", 'token = "__SECRET123__"').includes(GENERIC_SECRET_RULE_ID));
+});
+
 // Materializes { "relative/path": "content" } under a fresh temp directory and
 // returns its root, for the .env discovery tests.
 function makeTree(files) {

@@ -420,8 +420,10 @@ export function looksLikeHardcodedSecret(rawValue, options = {}) {
   // so a human-chosen password in application code — password = "пароль123", or
   // even bare "пароль" — is still flagged.
   if (!options.codeFile && NON_LATIN_LETTER_RE.test(value) && !/[A-Za-z0-9]/.test(value)) return false;
-  // Env-name-like placeholders (DB_PASSWORD) and common dummy values.
+  // Env-name-like placeholders (DB_PASSWORD), dunder/underscore-wrapped
+  // template tokens (__TRACKED_VAR__, _REPLACE_ME_), and common dummy values.
   if (/^[A-Z][A-Z0-9_]{2,}$/.test(value)) return false;
+  if (/^(_|__)[A-Z][A-Z_]{1,}[A-Z]\1$/.test(value)) return false;
   if (VALUE_PLACEHOLDER_RE.test(value)) return false;
   if (echoesItsKey(value, options.keyContext)) return false;
   if (/^<.*>$/.test(value) || value === "...") return false;
