@@ -145,9 +145,16 @@ export const PROVIDER_RULES = [
   { id: "sentry-auth-token", description: "Sentry auth token", regex: /\bsntry[us]_[A-Za-z0-9_.-]{32,}/ },
   { id: "flyio-token", description: "Fly.io API token", regex: /\bfm[12][a-z]?_[A-Za-z0-9+/=_-]{40,}/ },
   { id: "terraform-cloud-token", description: "Terraform Cloud/Enterprise token", regex: /\b[A-Za-z0-9]{14}\.atlasv1\.[A-Za-z0-9_-]{60,}/ },
-  { id: "jwt", description: "JSON Web Token", regex: /\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/ },
-  { id: "basic-auth-url", description: "Credentials embedded in URL", regex: /\b[a-z][a-z0-9+.-]*:\/\/[^/\s:@]+:[^/\s:@]{3,}@/i }
+  { id: "jwt", description: "JSON Web Token", regex: /\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/ }
 ];
+
+// Credentials embedded in a URL (e.g. postgresql://user:pass@host/db). Handled
+// separately from PROVIDER_RULES so the password segment can go through the
+// same placeholder, env-variable-name and interpolation checks as the generic
+// rule (issue #146).
+export const BASIC_AUTH_URL_RULE_ID = "basic-auth-url";
+const BASIC_AUTH_URL_DESCRIPTION = "Credentials embedded in URL";
+const BASIC_AUTH_URL_RE = /\b[a-z][a-z0-9+.-]*:\/\/[^/\s:@]+:([^/\s:@]{3,})@/gi;
 
 // Generic credential-keyword assignment (e.g. DB_PASS=..., password: "..."),
 // handled specially so the assigned VALUE can be classified. A hardcoded literal
@@ -243,6 +250,11 @@ const VALUE_PLACEHOLDER_RE = new RegExp(
   `^(?:${PLACEHOLDER_ALTERNATIVES}|your|my|the|test|none|null|nil|undefined|true|false|x{3,}|\\*+|password|passwd|secret|token|value|string|auth|authorization|key|apikey|api[_-]?key|credentials?)$`,
   "i"
 );
+// Interpolations / template placeholders are references, not literals:
+// ${...}, {{...}}, %(...)s, <%...%>, #{...}, and single-brace {ident} used by
+// Python f-strings and C# interpolated strings (e.g. `Bearer {token}`).
+const VALUE_INTERPOLATION_RE = /\$\{|\{\{|%\(|<%|#\{|\{[A-Za-z_][\w.]*\}/;
+const ENV_VAR_NAME_RE = /^[A-Z][A-Z0-9_]{2,}$/;
 const VALUE_REFERENCE_ROOT_RE = /^(process|import|globalThis|window|os|System|Deno|ENV|env|config|configService|vault|secret|secrets|settings)$/i;
 // A letter that is not Latin script. Translated UI labels are written in the
 // target language ("Password": "पासवर्ड"), and no credential is ever spelled in
@@ -400,10 +412,8 @@ export function looksLikeHardcodedSecret(rawValue, options = {}) {
   if (value.length < 4) return false;
   // An expression fragment, not a literal.
   if (VALUE_FRAGMENT_START_RE.test(value)) return false;
-  // Interpolations / template placeholders are references, not literals:
-  // ${...}, {{...}}, %(...)s, <%...%>, #{...}, and single-brace {ident} used by
-  // Python f-strings and C# interpolated strings (e.g. `Bearer {token}`).
-  if (/\$\{|\{\{|%\(|<%|#\{|\{[A-Za-z_][\w.]*\}/.test(value)) return false;
+  // Interpolations / template placeholders are references, not literals.
+  if (VALUE_INTERPOLATION_RE.test(value)) return false;
   if (looksLikeRouteTemplate(value)) return false;
   if (!quoted) {
     // Unquoted expressions: shell vars, member access, function calls, env lookups.
@@ -421,12 +431,30 @@ export function looksLikeHardcodedSecret(rawValue, options = {}) {
   // even bare "пароль" — is still flagged.
   if (!options.codeFile && NON_LATIN_LETTER_RE.test(value) && !/[A-Za-z0-9]/.test(value)) return false;
   // Env-name-like placeholders (DB_PASSWORD) and common dummy values.
-  if (/^[A-Z][A-Z0-9_]{2,}$/.test(value)) return false;
+  if (ENV_VAR_NAME_RE.test(value)) return false;
   if (VALUE_PLACEHOLDER_RE.test(value)) return false;
   if (echoesItsKey(value, options.keyContext)) return false;
   if (/^<.*>$/.test(value) || value === "...") return false;
 
   return true;
+}
+
+function looksLikeHardcodedUrlPassword(password) {
+  if (VALUE_INTERPOLATION_RE.test(password)) return false;
+  if (password.startsWith("$")) return false;
+  if (ENV_VAR_NAME_RE.test(password)) return false;
+  if (VALUE_PLACEHOLDER_RE.test(password)) return false;
+  if (/^<.*>$/.test(password) || password === "...") return false;
+  return true;
+}
+
+function hasHardcodedBasicAuthUrl(line) {
+  BASIC_AUTH_URL_RE.lastIndex = 0;
+  let match;
+  while ((match = BASIC_AUTH_URL_RE.exec(line))) {
+    if (looksLikeHardcodedUrlPassword(match[1])) return true;
+  }
+  return false;
 }
 
 // Known source-code file types, where unquoted bare identifiers are variable
@@ -706,6 +734,7 @@ const CUSTOM_RULE_FLAGS_RE = /^[imsu]*$/;
 // make a finding's origin unreadable, so they are refused rather than renamed.
 const RESERVED_RULE_IDS = new Set([
   ...PROVIDER_RULES.map((rule) => rule.id),
+  BASIC_AUTH_URL_RULE_ID,
   GENERIC_SECRET_RULE_ID,
   "twilio-auth-token",
   "high-entropy-string",
@@ -914,6 +943,15 @@ export function scanText(filePath, content, options = {}) {
       if (rule.regex.test(line)) {
         findings.push({ file: filePath, line: lineNumber, ruleId: rule.id, description: rule.description });
       }
+    }
+
+    if (hasHardcodedBasicAuthUrl(line)) {
+      findings.push({
+        file: filePath,
+        line: lineNumber,
+        ruleId: BASIC_AUTH_URL_RULE_ID,
+        description: BASIC_AUTH_URL_DESCRIPTION
+      });
     }
 
     for (const rule of customRules) {
