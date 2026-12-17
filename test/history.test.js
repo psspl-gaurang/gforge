@@ -85,6 +85,16 @@ async function makeRepo() {
 
 const ids = (result) => result.findings.map((f) => `${f.file}:${f.line} ${f.ruleId}`);
 
+async function runHistoryCli(options, flags = []) {
+  let stdout = "";
+  let stderr = "";
+  const result = await runCli(["history", ...flags], {
+    stdout: { write: (text) => { stdout += text; } },
+    stderr: { write: (text) => { stderr += text; } }
+  }, options);
+  return { ...result, stdout, stderr };
+}
+
 // ---------------------------------------------------------------------------
 // What the scan finds, and where it says it came from.
 // ---------------------------------------------------------------------------
@@ -252,17 +262,28 @@ test("issue #88: the allowlist applies, is counted, and --no-allowlist overrides
   await r.write(".gforgeignore", "^fixtures/\n");
   await r.write("fixtures/sample.txt", `${LEAK_OLD}\n`);
   await r.write("inline.txt", `${LEAK_LIVE} # gforge:allow\n`);
+  await r.write("ordinary.txt", "plain text # gforge:allow\n");
   r.commit("init");
 
   const honoured = r.scan();
   assert.deepEqual(ids(honoured), []);
   assert.equal(honoured.allowlistedCount, 1);
-  assert.match(formatHistoryReport(honoured), /1 file version skipped by \.gforgeignore\/\.gitleaksignore - rerun with --no-allowlist/);
+  assert.equal(honoured.inlineSuppressedCount, 2, "the same line suppresses two matching rules");
+  const cli = await runHistoryCli({ cwd: r.repo, home: r.home });
+  assert.equal(cli.exitCode, 0);
+  assert.match(cli.stdout, /no secrets found within configured scope/);
+  assert.match(cli.stdout, /1 file version skipped by \.gforgeignore\/\.gitleaksignore - rerun with --no-allowlist/);
+  assert.match(cli.stdout, /Suppressed by inline allow markers: 2 findings - rerun with --no-allowlist/);
+  for (const value of VALUES) assert.equal(cli.stdout.includes(value), false);
 
   const audit = r.scan({ allowlist: false });
   assert.ok(ids(audit).includes("fixtures/sample.txt:1 generic-secret-assignment"));
   assert.ok(ids(audit).includes("inline.txt:1 generic-secret-assignment"), "inline markers are ignored too");
   assert.equal(audit.allowlistedCount, 0);
+  assert.equal(audit.inlineSuppressedCount, 0);
+  const unfiltered = await runHistoryCli({ cwd: r.repo, home: r.home }, ["--no-allowlist"]);
+  assert.equal(unfiltered.exitCode, 1);
+  assert.doesNotMatch(unfiltered.stdout, /Suppressed by inline allow markers/);
 });
 
 // ---------------------------------------------------------------------------
@@ -271,14 +292,19 @@ test("issue #88: the allowlist applies, is counted, and --no-allowlist overrides
 test("issue #88: a version over the size cap is named, not silently skipped", async () => {
   const r = await makeRepo();
   await r.write("dump.sql", Buffer.alloc(HISTORY_MAX_BLOB_BYTES + 1, 0x41));
+  await r.write(".env", Buffer.alloc(HISTORY_MAX_BLOB_BYTES + 1, 0x41));
   await r.write("app.js", "export const x = 1;\n");
   r.commit("big");
 
   const result = r.scan();
-  assert.equal(result.oversized.length, 1);
-  assert.equal(result.oversized[0].path, "dump.sql");
+  assert.deepEqual(result.oversized.map((version) => version.path), [".env", "dump.sql"]);
   assert.equal(result.scannedCount, 1);
-  assert.match(formatHistoryReport(result), /1 file version over 10 MB not scanned: dump\.sql @ [0-9a-f]{12} \(10\.0 MB\)/);
+  const cli = await runHistoryCli({ cwd: r.repo, home: r.home });
+  assert.equal(cli.exitCode, 1, "filename findings take precedence over incomplete status");
+  assert.match(cli.stdout, /\.env\s+\[secret-file-env\]/);
+  assert.match(cli.stdout, /2 file versions over 10 MB not scanned:/);
+  assert.match(cli.stdout, /dump\.sql @ [0-9a-f]{12} \(10\.0 MB\)/);
+  assert.match(cli.stdout, /Scan incomplete/);
 });
 
 test("issue #88: a partial clone reports what it lacks, and downloads nothing", async () => {
@@ -303,7 +329,9 @@ test("issue #88: a partial clone reports what it lacks, and downloads nothing", 
   const result = scanHistory({ cwd: clone, home: origin.home, dotenvSecrets: [] });
   assert.equal(result.ok, true);
   assert.equal(result.unavailableCount, 2, "the two historical versions were never downloaded");
-  assert.match(formatHistoryReport(result), /2 file versions not available locally \(a partial clone\)/);
+  const cli = await runHistoryCli({ cwd: clone, home: origin.home });
+  assert.equal(cli.exitCode, 2);
+  assert.match(cli.stdout, /2 file versions not available locally/);
 
   // And reading them did not fetch them.
   const blob = spawnSync("git", ["rev-parse", "HEAD~1:cfg.txt"], { cwd: clone, encoding: "utf8" }).stdout.trim();
@@ -328,9 +356,45 @@ test("issue #88: a shallow clone is flagged as incomplete", async () => {
   });
   assert.equal(cloned.status, 0, cloned.stderr);
 
-  const result = scanHistory({ cwd: clone, home: origin.home, dotenvSecrets: [] });
-  assert.equal(result.shallow, true);
-  assert.match(formatHistoryReport(result), /shallow clone, so history older than its depth was not scanned/);
+  const cli = await runHistoryCli({ cwd: clone, home: origin.home });
+  assert.equal(cli.exitCode, 2);
+  assert.match(cli.stdout, /incomplete, no potential secrets found in scanned content/);
+  assert.match(cli.stdout, /shallow clone, so history older than its depth was not scanned/);
+});
+
+test("history reports unreadable files separately and caps the displayed list", async () => {
+  const commit = { sha: "a".repeat(40) };
+  const unreadable = Array.from({ length: 12 }, (_, index) => ({ path: `notes-${index}.txt`, commit }));
+  const cli = await runHistoryCli({ scanHistory: () => ({
+    ok: true, findings: [], unreadable, scannedCount: 1, commitCount: 1, scope: "HEAD"
+  }) });
+
+  assert.equal(cli.exitCode, 2);
+  assert.match(cli.stdout, /incomplete, no potential secrets found in scanned content/);
+  assert.match(cli.stdout, /12 file versions could not be read by Git: notes-0\.txt @ a{12}/);
+  assert.match(cli.stdout, /and 2 more/);
+  assert.doesNotMatch(cli.stdout, /partial clone|notes-10\.txt/);
+});
+
+test("history exits 2 for oversized content without findings", async () => {
+  const r = await makeRepo();
+  await r.write("dump.bin", Buffer.alloc(HISTORY_MAX_BLOB_BYTES + 1));
+  r.commit("large file");
+  const oversized = await runHistoryCli({ cwd: r.repo, home: r.home });
+  assert.equal(oversized.exitCode, 2);
+  assert.match(oversized.stdout, /1 file version over 10 MB not scanned/);
+});
+
+test("history exits 2 for invalid custom rules without findings", async () => {
+  const r = await makeRepo();
+  await r.write("notes.txt", "ordinary text\n");
+  r.commit("clean file");
+  const rulesDir = join(r.home, ".gforge");
+  await mkdir(rulesDir);
+  await writeFile(join(rulesDir, "rules.json"), "{");
+  const invalidRules = await runHistoryCli({ cwd: r.repo, home: r.home });
+  assert.equal(invalidRules.exitCode, 2);
+  assert.match(invalidRules.stdout, /1 invalid custom rule/);
 });
 
 // ---------------------------------------------------------------------------
