@@ -14,7 +14,7 @@ import {
   performSelfUpgrade,
   readCachedUpdateNotice
 } from "./npm-update.js";
-import { formatHistoryReport, scanHistory } from "./history.js";
+import { formatHistoryReport, isHistoryIncomplete, scanHistory } from "./history.js";
 import { describeDotenvSources } from "./scanner.js";
 import { runSettingsCommand } from "./settings.js";
 import { createVerificationReport, formatVerificationReport } from "./verify.js";
@@ -67,8 +67,8 @@ export async function runCli(args, streams, options = {}) {
   return { exitCode: 1 };
 }
 
-// Read-only: scans what is already committed, reports, and changes nothing.
-// Exits 1 when anything is found, so `gforge history` can gate a CI job.
+// Keep exit 1 for findings and command errors. Exit 2 means coverage was
+// incomplete and no findings were reported.
 function runHistory(args, options, streams) {
   const flags = args.slice(1);
   const known = ["--all", "--no-allowlist"];
@@ -90,7 +90,8 @@ function runHistory(args, options, streams) {
     return { exitCode: 1 };
   }
   streams.stdout.write(report);
-  return { exitCode: result.findings.length > 0 ? 1 : 0 };
+  if (result.findings.length > 0) return { exitCode: 1 };
+  return { exitCode: isHistoryIncomplete(result) ? 2 : 0 };
 }
 
 // install/update first try to upgrade the globally installed package to the

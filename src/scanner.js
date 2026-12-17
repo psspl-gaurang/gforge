@@ -630,7 +630,7 @@ function looksBinary(content) {
 // Allowlist: a .gforgeignore (or .gitleaksignore) file whose non-comment lines
 // are path substrings/regexes to skip, plus inline `gforge:allow` comments.
 // ---------------------------------------------------------------------------
-const INLINE_ALLOW = /(?:gforge|gitleaks):allow/i;
+export const INLINE_ALLOW = /(?:gforge|gitleaks):allow/i;
 
 // Allowlist entries are repo-controlled and compiled into regexes that run
 // against every staged path on every commit. A pattern with nested unbounded

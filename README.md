@@ -243,18 +243,20 @@ GForge history scan - 2 potential secrets in 2 commits
 It applies exactly the checks the commit hook does, to every past version of
 every file — including files deleted since and content that first appeared in a
 merge. Each finding names the commit that **introduced** it, and
-`(still in HEAD)` marks a leak that is still in the current tree rather than only
-in history. Values are never printed. It exits `1` when anything is found, so it
-can gate a CI job.
+`(still in HEAD)` marks a leak that is still in the current tree. Values are never
+printed. Exit codes are `0` for a complete scan with no findings in the configured
+scope, `1` for findings or a command error, and `2` for an incomplete scan with
+no findings. Unreadable, oversized, or missing content, shallow history, and
+invalid custom rules make a scan incomplete. Findings still exit `1` when coverage
+is incomplete.
 
 A secret that was ever pushed should be treated as compromised: **rotate it
 first**. Rewriting history removes the copy, not the exposure.
 
-Anything not scanned is listed under *Not scanned*, never skipped silently:
-versions hidden by `.gforgeignore` (rerun with `--no-allowlist` to audit a
-repository whose own allowlist you do not trust), file versions over 10 MB, and
-the history a shallow or partial clone does not hold locally. In a partial
-clone, GForge reports the missing versions rather than downloading them.
+*Not scanned* lists skipped content. GForge reports missing objects in partial
+clones without downloading them. Path exclusions and suppressed inline findings
+are reported separately and count as intentional exclusions. Use `--no-allowlist`
+to review both.
 
 ## Managing false positives
 
