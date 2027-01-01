@@ -868,6 +868,30 @@ export function collectK8sSecretDataLines(lines) {
 // ---------------------------------------------------------------------------
 // Core text scanner.
 // ---------------------------------------------------------------------------
+// Compact JWT syntax only. No signature, claims or activity verification.
+function hasJwtStructure(line, match) {
+  // Bound optional decoding and parsing independently of detection.
+  let end = match.index + match[0].length;
+  while (end - match.index <= 16384 && line[end] === "-") end++;
+  if (end - match.index > 16384) return false;
+  const token = line.slice(match.index, end);
+  try {
+    const parts = token.split(".");
+    if (parts.length !== 3) return false;
+    const bytes = parts.map(part => Buffer.from(part, "base64url"));
+    if (bytes.some((value, i) => !value.length || value.toString("base64url") !== parts[i])) return false;
+
+    const decoder = new TextDecoder("utf-8", { fatal: true });
+    const header = JSON.parse(decoder.decode(bytes[0]));
+    const payload = JSON.parse(decoder.decode(bytes[1]));
+    return typeof header?.alg === "string" && header.alg.trim().length > 0 &&
+      header.alg.toLowerCase() !== "none" &&
+      payload !== null && typeof payload === "object" && !Array.isArray(payload);
+  } catch {
+    return false;
+  }
+}
+
 export function scanText(filePath, content, options = {}) {
   const findings = [];
   const name = basename(filePath).toLowerCase();
@@ -911,8 +935,17 @@ export function scanText(filePath, content, options = {}) {
     // definition time so a pack can never reorder or shadow a built-in rule
     // (issue #93).
     for (const rule of PROVIDER_RULES) {
-      if (rule.regex.test(line)) {
-        findings.push({ file: filePath, line: lineNumber, ruleId: rule.id, description: rule.description });
+      const match = rule.regex.exec(line);
+      if (match) {
+        const reasons = ["provider-shape"];
+        if (rule.id === "jwt") {
+          // The regex's final word boundary can leave trailing hyphens out.
+          if (hasJwtStructure(line, match)) reasons.push("jwt-structure");
+        }
+        findings.push({
+          file: filePath, line: lineNumber, ruleId: rule.id, description: rule.description,
+          confidence: { reasons }
+        });
       }
     }
 
@@ -968,7 +1001,8 @@ export function scanText(filePath, content, options = {}) {
             file: filePath,
             line: lineNumber,
             ruleId: GENERIC_SECRET_RULE_ID,
-            description: GENERIC_SECRET_DESCRIPTION
+            description: GENERIC_SECRET_DESCRIPTION,
+            confidence: { reasons: ["credential-key-context"] }
           });
           break;
         }
